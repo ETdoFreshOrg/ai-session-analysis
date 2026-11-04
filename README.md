@@ -157,6 +157,24 @@ writes `/data/.archive-bootstrapped` only after success, and then switches to
 normal incremental per-host pulls. Remove the bootstrap key environment value
 after the persistent volume has been verified.
 
+### Recovering usage for deleted transcripts
+
+If a host deleted transcripts before they were synced, T3 Code's usage cache
+may still hold their per-call token records. On that host, run
+`scripts/recover-from-t3-cache.cjs` against a copy of
+`~/.t3/userdata/usage-scan-cache-v9.json`. Rebuild only from a copy because
+T3 rewrites the live file. Pass the cache copy, T3's `statev2.sqlite` and an
+empty output directory. The script reads only; it rebuilds usage-only Claude
+and Codex files for the deleted transcripts. It skips records still present
+in a live transcript. Copy its `projects` and `codex` folders into the host's
+archive directory (for example `/data/archive/<host>/`).
+
+The append-only sync never removes them. Each record carries
+`"recovered":"t3-usage-scan-cache"`. Sessions are titled `Usage recovered from
+T3 cache (transcript deleted)`. They count tokens and cost but no prompts or
+tool calls. Cache writes are priced as 5-minute writes because the cache keeps
+no 5m/1h split.
+
 ## Notes
 
 - "Prompts" counts real user inputs; tool results echoed back as user messages
