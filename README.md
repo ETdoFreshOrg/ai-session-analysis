@@ -32,6 +32,9 @@ generation, pricing and minute, and served gzipped with an ETag.
 The view endpoints take an optional `pricing` param (the Pricing tab's JSON
 table); the app omits it when the defaults are in use.
 
+Codex rollouts that Codex has compressed to `.jsonl.zst` are read too. When
+both copies of a thread exist, the uncompressed one wins.
+
 Claude subagent transcripts and OpenCode child sessions are parsed and
 attributed to their parent session.
 

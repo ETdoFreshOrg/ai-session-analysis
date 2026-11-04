@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import zlib from "node:zlib";
 import { ctDay } from "./ct-day";
 import { CLOUD_HOSTS, cloudMachine } from "./hosts";
 import type {
@@ -101,6 +102,21 @@ const TOOL_OUTPUT_TYPES = new Set([
   "tool_search_output",
 ]);
 
+// Codex compresses older rollouts in place to rollout-*.jsonl.zst. A host
+// whose sync lagged behind that compression has some threads only in
+// compressed form.
+const ROLLOUT_EXT = /\.jsonl(\.zst)?$/;
+const isCompressed = (file: string) => file.endsWith(".zst");
+
+/** Decompressed bytes of a .jsonl.zst rollout, or null if unreadable. */
+function readCompressed(filePath: string): Buffer | null {
+  try {
+    return zlib.zstdDecompressSync(fs.readFileSync(filePath));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Walk a JSONL transcript without loading its full contents into V8's heap.
  * Some Codex rollouts are hundreds of MB; readFileSync(..., "utf8") exceeds
@@ -108,6 +124,29 @@ const TOOL_OUTPUT_TYPES = new Set([
  * dashboard sessions.
  */
 function forEachJsonRecord(filePath: string, visit: (record: any) => void): boolean {
+  const consume = (line: string) => {
+    if (!line) return;
+    try {
+      visit(JSON.parse(line));
+    } catch {
+      // A partially-written or malformed JSONL line must not discard the
+      // surrounding valid transcript records.
+    }
+  };
+
+  if (isCompressed(filePath)) {
+    const data = readCompressed(filePath);
+    if (!data) return false;
+    let start = 0;
+    let newline: number;
+    while ((newline = data.indexOf(0x0a, start)) >= 0) {
+      consume(data.toString("utf8", start, newline));
+      start = newline + 1;
+    }
+    if (start < data.length) consume(data.toString("utf8", start));
+    return true;
+  }
+
   let fd: number;
   try {
     fd = fs.openSync(filePath, "r");
@@ -120,15 +159,6 @@ function forEachJsonRecord(filePath: string, visit: (record: any) => void): bool
   // JSON record. This avoids repeated string concatenation for large embedded
   // prompt records that cross many read buffers.
   let pending: Buffer[] = [];
-  const consume = (line: string) => {
-    if (!line) return;
-    try {
-      visit(JSON.parse(line));
-    } catch {
-      // A partially-written or malformed JSONL line must not discard the
-      // surrounding valid transcript records.
-    }
-  };
 
   try {
     for (;;) {
@@ -350,7 +380,7 @@ function safeSize(fp: string): number {
   }
 }
 
-// Walk YYYY/MM/DD and return every rollout-*.jsonl path.
+// Walk YYYY/MM/DD and return every rollout-*.jsonl(.zst) path.
 function listRolloutFiles(root: string): string[] {
   const files: string[] = [];
   const walk = (dir: string, depth: number) => {
@@ -366,7 +396,7 @@ function listRolloutFiles(root: string): string[] {
       else if (
         e.isFile() &&
         e.name.startsWith("rollout-") &&
-        e.name.endsWith(".jsonl")
+        ROLLOUT_EXT.test(e.name)
       )
         files.push(full);
     }
@@ -377,7 +407,7 @@ function listRolloutFiles(root: string): string[] {
 
 // Session id is the trailing UUID of the rollout filename.
 function idFromFile(file: string): string {
-  const base = path.basename(file).replace(/\.jsonl$/, "");
+  const base = path.basename(file).replace(ROLLOUT_EXT, "");
   const m = base.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
   return m ? m[1] : base.replace(/^rollout-/, "");
 }
@@ -453,19 +483,30 @@ function scanCodexSession(file: string, host: string): SessionStats {
   }, host);
 }
 
-// Group codex sessions into ProjectStats by their cwd (so they sit alongside
-// Claude projects in the same UI).
-export function scanCodexAll(root = codexRoot(), host = "local"): ProjectStats[] {
-  // A thread archived after it was synced sits in both sessions/ and
-  // archived/ in the dashboard's append-only copy; keep the newest file.
+/**
+ * One rollout file per thread id. A thread archived after it was synced sits
+ * in both sessions/ and archived/ in the dashboard's append-only copy; keep
+ * the newest. A compressed copy is used only when no uncompressed copy
+ * exists: on some hosts the .zst copies were written by a rollout rewrite
+ * that changed their model names.
+ */
+function newestRollouts(root: string): Map<string, string> {
   const newest = new Map<string, { file: string; mtime: number }>();
   for (const file of listRolloutFiles(root)) {
     const id = idFromFile(file);
     const mtime = fs.statSync(file).mtimeMs;
     const prev = newest.get(id);
-    if (!prev || mtime > prev.mtime) newest.set(id, { file, mtime });
+    const better = !prev ||
+      (isCompressed(prev.file) === isCompressed(file) ? mtime > prev.mtime : isCompressed(prev.file));
+    if (better) newest.set(id, { file, mtime });
   }
-  const files = [...newest.values()].map((v) => v.file);
+  return new Map([...newest].map(([id, v]) => [id, v.file]));
+}
+
+// Group codex sessions into ProjectStats by their cwd (so they sit alongside
+// Claude projects in the same UI).
+export function scanCodexAll(root = codexRoot(), host = "local"): ProjectStats[] {
+  const files = [...newestRollouts(root).values()];
   const byProject = new Map<string, SessionStats[]>();
   for (const f of files) {
     const s = scanCodexSession(f, host);
@@ -494,7 +535,11 @@ function codexTimeline(filePath: string): TimelineEvent[] {
   const events: TimelineEvent[] = [];
   let text: string;
   try {
-    text = fs.readFileSync(filePath, "utf8");
+    if (isCompressed(filePath)) {
+      const data = readCompressed(filePath);
+      if (!data) return events;
+      text = data.toString("utf8");
+    } else text = fs.readFileSync(filePath, "utf8");
   } catch {
     return events;
   }
@@ -561,10 +606,7 @@ export function codexSessionDetail(
   root = codexRoot(),
   host = "local"
 ): SessionDetail | null {
-  const files = listRolloutFiles(root);
-  const file = files
-    .filter((f) => idFromFile(f) === sessionId)
-    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+  const file = newestRollouts(root).get(sessionId);
   if (!file) return null;
   const session = scanCodexSession(file, host);
   if ((CLOUD_HOSTS as readonly string[]).includes(host) && cloudMachine(session.cwd) !== host) return null;
