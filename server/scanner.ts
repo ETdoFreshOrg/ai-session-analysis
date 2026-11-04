@@ -7,6 +7,7 @@ import { scanPiAll, piSessionDetail } from "./pi-scanner";
 import { scanOpenCodeAll, opencodeSessionDetail } from "./opencode-scanner";
 import { hosts, hostById, type HostSpec } from "./hosts";
 import { ensureSynced } from "./sync";
+import { retainSessions } from "./session-store";
 import { ctDay } from "./ct-day";
 import type {
   DailyUsage,
@@ -407,13 +408,15 @@ export function scanAll(): StatsResponse {
     }
     projects.push(...scanSwarmAll(host.swarmSnapshot, host.label));
   }
+  // Sessions whose source data has since disappeared stay in the dashboard.
+  const retained = retainSessions(projects);
   return {
     generatedAt: new Date().toISOString(),
     scanMs: Date.now() - t0,
     root: allHosts[0]?.projectsDir ?? projectsRoot(),
     hosts: allHosts.map((h) => ({ id: h.id, label: h.label, remote: !!h.ssh })),
     sync,
-    projects,
+    projects: retained,
   };
 }
 

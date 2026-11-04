@@ -160,6 +160,25 @@ writes `/data/.archive-bootstrapped` only after success, and then switches to
 normal incremental per-host pulls. Remove the bootstrap key environment value
 after the persistent volume has been verified.
 
+### Durability
+
+The dashboard keeps usage after a host deletes it, for example through
+Claude Code's 30-day cleanup or a wiped home directory, and across redeploys:
+
+- The rsync archive never uses `--delete`, so archived transcript files stay
+  after their source is gone. It lives on the `/data` volume.
+- Every scan saves each session's stats in
+  `<archive>/session-store.sqlite` (override with `AI_SESSION_STORE`). Those
+  stats include models, token usage, daily and recent hourly buckets, host,
+  project and title. A session that a later scan no longer finds is added
+  back from the store. This covers sources replaced whole on each sync, such
+  as an OpenCode database that drops sessions or is reset. While a session's
+  source exists, the fresh scan is what the dashboard shows. The drill-down
+  timeline needs the source file. Swarm rows still mirror their ledger.
+
+To remove a session for good, delete its archived file and its
+`sessions` row from the store.
+
 ### Recovering usage for deleted transcripts
 
 If a host deleted transcripts before they were synced, T3 Code's usage cache
