@@ -167,6 +167,7 @@ table.sessions tbody tr:hover { background: #20242c; }
 .chip-codex { background: #1c2a25; color: #5ee8b0; }
 .chip-pi { background: #2b2336; color: #c7a7ff; }
 .chip-opencode { background: #2d2a1d; color: #ffd166; }
+.chip-antigravity { background: #182b33; color: #58d8ff; }
 .chip-host { background: #1f2433; color: #82cfff; }
 
 .filters { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }

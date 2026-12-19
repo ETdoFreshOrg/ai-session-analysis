@@ -84,6 +84,10 @@ export const DEFAULT_PRICING: PricingTable = {
   "gpt-5.5": { input: 5, output: 30, cacheRead: 0.5, cacheWrite5m: 0, cacheWrite1h: 0 },
   "gpt-": { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite5m: 0, cacheWrite1h: 0 },
   "codex": { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite5m: 0, cacheWrite1h: 0 },
+  // Google Gemini 4 Neon / Helium standard paid API rates (USD / 1M tokens,
+  // verified 2026-12-19, Global region, ~95% implicit cache-read discount).
+  "gemini-4-neon": { input: 3, output: 15, cacheRead: 0.15, cacheWrite5m: 0, cacheWrite1h: 0 },
+  "gemini-helium": { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite5m: 0, cacheWrite1h: 0 },
   "gemini-": { input: 2, output: 12, cacheRead: 0.2, cacheWrite5m: 0, cacheWrite1h: 0 },
   "<synthetic>": { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 },
   "*": { input: 3, output: 15, cacheRead: 0.3, cacheWrite5m: 3.75, cacheWrite1h: 6 },

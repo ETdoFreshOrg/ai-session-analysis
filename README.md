@@ -1,8 +1,8 @@
 # AI Session Analysis
 
 A local Vite + React dashboard that analyzes sessions from Claude Code, Codex,
-Pi, and OpenCode: models used, estimated cost, message counts, tool usage,
-subagent activity, and per-session drill-downs.
+Pi, OpenCode, and Antigravity: models used, estimated cost, message counts,
+tool usage, subagent activity, and per-session drill-downs.
 
 The default local stores are:
 
@@ -10,6 +10,9 @@ The default local stores are:
 - Codex: `~/.codex/sessions/**/*.jsonl`
 - Pi: `~/.pi/agent/sessions/**/*.jsonl`
 - OpenCode: `~/.local/share/opencode/opencode.db`
+- Antigravity: `~/.gemini/antigravity/`, `~/.gemini/antigravity-cli/`, and
+  `~/.t3/userdata/providers/antigravity/` (`brain/<id>/.system_generated/logs/transcript.jsonl`
+  and `conversation_summaries.db`)
 
 ## How it works
 
@@ -84,11 +87,20 @@ npm run dev    # http://localhost:5180
 ```
 
 Override nonstandard local stores with `CLAUDE_PROJECTS_DIR`,
-`CODEX_SESSIONS_DIR`, `PI_SESSIONS_DIR`, or `OPENCODE_DATA_DIR`.
+`CODEX_SESSIONS_DIR`, `PI_SESSIONS_DIR`, `OPENCODE_DATA_DIR`,
+`ANTIGRAVITY_DESKTOP_DIR`, `ANTIGRAVITY_CLI_DIR`, or `ANTIGRAVITY_T3_DIR`.
 
 Configured remote hosts are synced into `~/.ai-remotes` too. OpenCode sync
 copies only `opencode.db` and its WAL companions, deliberately excluding its
-large snapshot and tool-output directories.
+large snapshot and tool-output directories. Antigravity sync copies only
+`transcript.jsonl` and `conversation_summaries.db*`, excluding binaries,
+caches, chunks, media, and OAuth tokens.
+
+To include a locally mounted container volume (such as a hosted T3 Code server
+volume) without SSH, set `AI_MOUNTED_HOSTS` to a JSON object mapping host
+labels to absolute source directories (`projectsDir`, `codexDir`, `piDir`,
+`opencodeDir`, `antigravityDirs`). Mounted hosts are synced append-only into
+the archive volume via local rsync.
 
 ## Dokploy/container deployment
 

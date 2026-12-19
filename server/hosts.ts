@@ -8,6 +8,13 @@ export function dashboardEnv(name: string): string | undefined {
   return process.env[`AI_${name}`] ?? process.env[`CLAUDE_${name}`];
 }
 
+export interface AntigravitySource {
+  /** Subdirectory under `<host>/antigravity/` where this store is staged. */
+  sub: string;
+  /** rsync source path (home-relative for SSH remotes, absolute for local/mounted). */
+  src: string;
+}
+
 // A "host" is a machine whose AI-agent transcripts we scan. The local
 // machine is always included; remote machines are pulled into a staging dir
 // via rsync (see sync.ts) and then scanned from that local copy.
@@ -24,6 +31,8 @@ export interface HostSpec {
   piDir: string;
   /** Local path to the OpenCode SQLite database to scan. */
   opencodeDb: string;
+  /** Local path to staged Antigravity stores (desktop/cli/t3). */
+  antigravityDir: string;
   /** Explicitly configured read-only swarm ledger on the source host. */
   swarmDatabase?: string;
   /** Compact usage snapshot staged in the dashboard's durable archive. */
@@ -42,6 +51,8 @@ export interface HostSpec {
   remotePi: string;
   /** rsync SOURCE directory containing opencode.db and its WAL files. */
   remoteOpenCode: string;
+  /** rsync SOURCE directories for Antigravity stores (desktop, CLI, T3 ACP). */
+  remoteAntigravity: AntigravitySource[];
   /**
    * --rsync-path override: the command to run on the remote to invoke rsync.
    * Used for Windows hosts that have no native rsync but can reach one through
@@ -67,7 +78,37 @@ interface RemoteDef {
   remoteCodex?: string;
   remotePi?: string;
   remoteOpenCode?: string;
+  remoteAntigravity?: AntigravitySource[];
   rsyncPath?: string;
+}
+
+const DEFAULT_REMOTE_ANTIGRAVITY: AntigravitySource[] = [
+  { sub: "desktop", src: ".gemini/antigravity/" },
+  { sub: "cli", src: ".gemini/antigravity-cli/" },
+  { sub: "t3", src: ".t3/userdata/providers/antigravity/" },
+];
+
+interface MountedHostDef {
+  projectsDir?: string;
+  codexDir?: string;
+  piDir?: string;
+  opencodeDir?: string;
+  antigravityDirs?: Record<string, string>;
+}
+
+function withTrailingSlash(dir?: string): string {
+  if (!dir) return "";
+  return dir.endsWith("/") ? dir : dir + "/";
+}
+
+function parseMountedHosts(): Record<string, MountedHostDef> {
+  const raw = dashboardEnv("MOUNTED_HOSTS");
+  if (!raw) return {};
+  const parsed = JSON.parse(raw);
+  if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") {
+    throw new Error("AI_MOUNTED_HOSTS must be a JSON object mapping host labels to source directories");
+  }
+  return parsed as Record<string, MountedHostDef>;
 }
 
 // Built-in remotes — macOS hosts pulled over plain rsync with home-relative
@@ -131,6 +172,7 @@ export function hosts(): HostSpec[] {
     codexDir: path.join(localStage, "codex"),
     piDir: path.join(localStage, "pi"),
     opencodeDb: path.join(localStage, "opencode", "opencode.db"),
+    antigravityDir: path.join(localStage, "antigravity"),
     // COPY SOURCE for the local self-archive rsync: the LIVE dirs. Absolute
     // paths, trailing slash mandatory (copies contents into the stage dir).
     // The CLAUDE_PROJECTS_DIR / CODEX_SESSIONS_DIR env overrides now select the
@@ -147,6 +189,29 @@ export function hosts(): HostSpec[] {
     remoteOpenCode:
       (process.env.OPENCODE_DATA_DIR ??
         path.join(os.homedir(), ".local", "share", "opencode")) + "/",
+    remoteAntigravity: [
+      {
+        sub: "desktop",
+        src: withTrailingSlash(
+          process.env.ANTIGRAVITY_DESKTOP_DIR ??
+            path.join(os.homedir(), ".gemini", "antigravity")
+        ),
+      },
+      {
+        sub: "cli",
+        src: withTrailingSlash(
+          process.env.ANTIGRAVITY_CLI_DIR ??
+            path.join(os.homedir(), ".gemini", "antigravity-cli")
+        ),
+      },
+      {
+        sub: "t3",
+        src: withTrailingSlash(
+          process.env.ANTIGRAVITY_T3_DIR ??
+            path.join(os.homedir(), ".t3", "userdata", "providers", "antigravity")
+        ),
+      },
+    ],
     rsyncPath: null,
   });
 
@@ -161,11 +226,43 @@ export function hosts(): HostSpec[] {
       codexDir: path.join(base, "codex"),
       piDir: path.join(base, "pi"),
       opencodeDb: path.join(base, "opencode", "opencode.db"),
+      antigravityDir: path.join(base, "antigravity"),
       remoteProjects: live ? r.remoteProjects ?? ".claude/projects/" : "",
       remoteCodex: live ? r.remoteCodex ?? ".codex/sessions/" : "",
       remotePi: live ? r.remotePi ?? ".pi/agent/sessions/" : "",
       remoteOpenCode: live ? r.remoteOpenCode ?? ".local/share/opencode/" : "",
+      remoteAntigravity: live
+        ? r.remoteAntigravity ?? DEFAULT_REMOTE_ANTIGRAVITY
+        : [],
       rsyncPath: r.rsyncPath ?? null,
+    });
+  }
+
+  // Locally mounted container/volume hosts (e.g. hosted t3-code-server data
+  // volume). Synced append-only into the archive volume via local rsync.
+  for (const [id, def] of Object.entries(parseMountedHosts())) {
+    if (!id || !def || typeof def !== "object") continue;
+    const base = path.join(remoteStageRoot(), id);
+    const agDirs = def.antigravityDirs && typeof def.antigravityDirs === "object"
+      ? Object.entries(def.antigravityDirs)
+          .filter(([sub, src]) => sub && typeof src === "string" && src.length > 0)
+          .map(([sub, src]) => ({ sub, src: withTrailingSlash(src) }))
+      : [];
+    list.push({
+      id,
+      label: id,
+      ssh: null,
+      projectsDir: path.join(base, "projects"),
+      codexDir: path.join(base, "codex"),
+      piDir: path.join(base, "pi"),
+      opencodeDb: path.join(base, "opencode", "opencode.db"),
+      antigravityDir: path.join(base, "antigravity"),
+      remoteProjects: withTrailingSlash(def.projectsDir),
+      remoteCodex: withTrailingSlash(def.codexDir),
+      remotePi: withTrailingSlash(def.piDir),
+      remoteOpenCode: withTrailingSlash(def.opencodeDir),
+      remoteAntigravity: agDirs,
+      rsyncPath: null,
     });
   }
 
@@ -177,7 +274,9 @@ export function hosts(): HostSpec[] {
     projectsDir: path.join(cloudDir, "no-claude"),
     codexDir: cloudDir, piDir: path.join(cloudDir, "no-pi"),
     opencodeDb: path.join(cloudDir, "no-opencode.db"),
-    remoteProjects: "", remoteCodex: "", remotePi: "", remoteOpenCode: "", rsyncPath: null,
+    antigravityDir: path.join(cloudDir, "no-antigravity"),
+    remoteProjects: "", remoteCodex: "", remotePi: "", remoteOpenCode: "",
+    remoteAntigravity: [], rsyncPath: null,
   });
 
   // A saved swarm snapshot stays scannable after its database is dropped

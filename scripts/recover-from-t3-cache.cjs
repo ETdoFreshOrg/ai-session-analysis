@@ -2,15 +2,15 @@
 // were deleted from this host but whose per-call token records survive in
 // T3 Code's usage scan cache (~/.t3/userdata/usage-scan-cache-v9.json).
 //
-// Usage: node recover-from-t3-cache.cjs <cache.json> <statev2.sqlite> <outDir>
+// Usage: node recover-from-t3-cache.cjs <cache.json> <statev2.sqlite> <outDir> [existingArchiveDir]
 // Reads only; writes the rebuilt files under <outDir>/projects and <outDir>/codex,
 // mirroring the dashboard archive layout. Prints a JSON summary.
 const fs = require("fs"), path = require("path"), os = require("os");
-const [cachePath, statePath, outDir] = process.argv.slice(2);
+const [cachePath, statePath, outDir, existingArchiveDir] = process.argv.slice(2);
 const home = os.homedir();
 const MARK = "t3-usage-scan-cache";
 const c = JSON.parse(fs.readFileSync(cachePath, "utf8"));
-if (c.version !== 9) throw new Error("unsupported cache version " + c.version);
+if (![9, 18].includes(c.version)) throw new Error("unsupported cache version " + c.version);
 
 // Best-effort thread title / cwd from T3 state, keyed by provider session or thread id.
 const meta = new Map();
@@ -31,18 +31,28 @@ try {
   for (const r of q("select provider_session_id p, provider_thread_id p2, thread_id t from projection_thread_sessions")) { bind(r.p, r.t); bind(r.p2, r.t); }
 } catch (e) { console.error("state lookup skipped:", e.message); }
 
-const rowsOf = (e) => [...e.r, ...e.t];
+const rowsOf = (e) => [...(e.r ?? []), ...(e.t ?? [])];
+const liveExists = (p) =>
+  fs.existsSync(p) ||
+  (p.endsWith(".jsonl") && fs.existsSync(p + ".zst")) ||
+  (p.endsWith(".jsonl.zst") && fs.existsSync(p.slice(0, -4)));
 // Keys already counted by transcripts that still exist (and will be synced normally).
 const liveKeys = new Set();
 for (const [p, e] of Object.entries(c.files))
-  if (e.p === "claude" && fs.existsSync(p)) for (const r of rowsOf(e)) if (r[8]) liveKeys.add(r[8]);
+  if (e.p === "claude" && liveExists(p)) for (const r of rowsOf(e)) if (r[8]) liveKeys.add(r[8]);
 
 const claudeRoot = path.join(home, ".claude", "projects") + "/";
 const codexRoots = [[path.join(home, ".codex", "sessions") + "/", "codex/"],
                     [path.join(home, ".codex", "archived_sessions") + "/", "codex/archived/"]];
 const iso = (ms) => new Date(ms).toISOString();
-const summary = { claude: { files: 0, sessions: new Set(), calls: 0, skippedLive: 0, skippedCrossFile: 0, titled: 0 },
-                  codex: { files: 0, sessions: new Set(), calls: 0, titled: 0 }, skippedFiles: [] };
+const summary = { claude: { files: 0, sessions: new Set(), calls: 0, skippedLive: 0, skippedCrossFile: 0, skippedArchived: 0, titled: 0 },
+                  codex: { files: 0, sessions: new Set(), calls: 0, skippedArchived: 0, titled: 0 }, skippedFiles: [] };
+const archivedExists = (rel) => {
+  if (!existingArchiveDir) return false;
+  const plain = rel.replace(/\.zst$/, "");
+  return fs.existsSync(path.join(existingArchiveDir, plain)) ||
+    fs.existsSync(path.join(existingArchiveDir, plain + ".zst"));
+};
 const seenKeys = new Set();
 const write = (rel, lines, mtimeMs) => {
   const dest = path.join(outDir, rel);
@@ -53,11 +63,12 @@ const write = (rel, lines, mtimeMs) => {
 
 // Deterministic order so "first copy wins" matches T3's cache order.
 for (const [p, e] of Object.entries(c.files)) {
-  if (fs.existsSync(p)) continue;
+  if (liveExists(p)) continue;
   const rows = rowsOf(e).slice().sort((a, b) => a[0] - b[0]);
   if (!rows.length) continue;
   if (e.p === "claude" && p.startsWith(claudeRoot)) {
     const rel = "projects/" + p.slice(claudeRoot.length);
+    if (archivedExists(rel)) { summary.claude.skippedArchived++; continue; }
     const isSub = rel.includes("/subagents/");
     const sid = c.sessions[rows[0][2]] || path.basename(p, ".jsonl");
     const lines = [];
@@ -88,8 +99,9 @@ for (const [p, e] of Object.entries(c.files)) {
   } else if (e.p === "codex") {
     const root = codexRoots.find(([abs]) => p.startsWith(abs));
     if (!root) { summary.skippedFiles.push(p); continue; }
-    const rel = root[1] + p.slice(root[0].length);
-    const sid = c.sessions[rows[0][2]] || (p.match(/([0-9a-f-]{36})\.jsonl$/) ?? [])[1];
+    const rel = (root[1] + p.slice(root[0].length)).replace(/\.zst$/, "");
+    if (archivedExists(rel)) { summary.codex.skippedArchived++; continue; }
+    const sid = c.sessions[rows[0][2]] || (p.match(/([0-9a-f-]{36})\.jsonl(?:\.zst)?$/) ?? [])[1];
     const m = meta.get(sid);
     if (m) summary.codex.titled++;
     // cloud_title is the parser's only title field that adds no prompt count.

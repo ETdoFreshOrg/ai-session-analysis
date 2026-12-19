@@ -87,14 +87,55 @@ async function rsyncPull(
   });
 }
 
+// Pull only Antigravity compact transcripts and summary databases; exclude
+// credentials (antigravity-oauth-token), binaries, media/caches, and full dumps.
+const ANTIGRAVITY_RSYNC_FILTERS = [
+  "--prune-empty-dirs",
+  "--exclude=bin/",
+  "--exclude=builtin/",
+  "--exclude=cache/",
+  "--exclude=chunks/",
+  "--exclude=conversations/",
+  "--exclude=crashes/",
+  "--exclude=daemon/",
+  "--exclude=implicit/",
+  "--exclude=lib/",
+  "--exclude=log/",
+  "--exclude=mcp/",
+  "--exclude=media_cas/",
+  "--exclude=persistent_terminals/",
+  "--exclude=plugin_data/",
+  "--exclude=presence/",
+  "--exclude=scratch/",
+  "--exclude=sidecar_data/",
+  "--exclude=skills/",
+  "--exclude=updater/",
+  "--include=*/",
+  "--include=conversation_summaries.db",
+  "--include=conversation_summaries.db-wal",
+  "--include=conversation_summaries.db-shm",
+  "--include=transcript.jsonl",
+  "--exclude=*",
+];
+
+function hasSyncSources(h: HostSpec): boolean {
+  return Boolean(
+    h.remoteProjects ||
+      h.remoteCodex ||
+      h.remotePi ||
+      h.remoteOpenCode ||
+      h.remoteAntigravity.length > 0
+  );
+}
+
 async function syncHost(h: HostSpec): Promise<void> {
-  if (!h.remoteProjects && !h.remoteCodex && !h.remotePi && !h.remoteOpenCode) return;
+  if (!hasSyncSources(h)) return;
   const t0 = Date.now();
   let ok = true;
   let error: string | null = null;
   // Claude remains the required/health-signalling source for existing host
-  // status, but a failure there must not prevent Pi/OpenCode-only hosts from
-  // syncing their available stores.
+  // status, but a failure there must not prevent Pi/OpenCode/Antigravity hosts
+  // from syncing their available stores.
   if (h.remoteProjects) {
     try {
       await rsyncPull(h, h.remoteProjects, h.projectsDir);
@@ -102,7 +143,7 @@ async function syncHost(h: HostSpec): Promise<void> {
       error = String(e?.stderr || e?.message || e).trim().slice(0, 500);
       // A host without Claude Code (e.g. Codex-only) is healthy; only a
       // failed connection or transfer marks it down.
-      ok = /\(l\)stat: No such file or directory|change_dir .* failed: No such file/.test(error);
+      ok = /\(l\)stat: No such file or directory|link_stat .* No such file|change_dir .* failed: No such file/.test(error);
       if (ok) error = null;
     }
   }
@@ -142,6 +183,18 @@ async function syncHost(h: HostSpec): Promise<void> {
       /* no opencode on this host — ignore */
     }
   }
+  for (const ag of h.remoteAntigravity) {
+    try {
+      await rsyncPull(
+        h,
+        ag.src,
+        path.join(h.antigravityDir, ag.sub),
+        ANTIGRAVITY_RSYNC_FILTERS
+      );
+    } catch {
+      /* this antigravity store isn't present on this host — ignore */
+    }
+  }
   status.set(h.id, {
     id: h.id,
     label: h.label,
@@ -154,9 +207,7 @@ async function syncHost(h: HostSpec): Promise<void> {
 }
 
 async function doSync(): Promise<void> {
-  const remotes = hosts().filter(
-    (h) => h.remoteProjects || h.remoteCodex || h.remotePi || h.remoteOpenCode
-  );
+  const remotes = hosts().filter((h) => hasSyncSources(h));
   await Promise.all([
     ...remotes.map((h) => syncHost(h)),
     ...hosts().filter(h => h.swarmDatabase).map(h => syncSwarmHost(h)),
@@ -182,12 +233,13 @@ export function ensureSynced(): HostSyncStatus[] {
 }
 
 export function statusList(): HostSyncStatus[] {
-  // Retired hosts (no SSH target) keep their archive but have no live status.
-  const hostStatuses = hosts().filter((h) => h.id === "local" || h.ssh).map((h) => {
+  // Retired hosts (no SSH target and no local sync sources) keep their archive
+  // without a live sync status pill.
+  const hostStatuses = hosts().filter((h) => h.id === "local" || h.ssh || hasSyncSources(h)).map((h) => {
     // Hosts with no rsync source (pure scan-in-place) have no sync status; they
     // always count as ok and are listed only so they appear in the dashboard's
     // host bar.
-    if (!h.remoteProjects && !h.remoteCodex && !h.remotePi && !h.remoteOpenCode) {
+    if (!hasSyncSources(h)) {
       return {
         id: h.id,
         label: h.label,

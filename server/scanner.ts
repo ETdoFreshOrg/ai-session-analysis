@@ -5,6 +5,7 @@ import os from "node:os";
 import { scanCodexAll, codexSessionDetail } from "./codex-scanner";
 import { scanPiAll, piSessionDetail } from "./pi-scanner";
 import { scanOpenCodeAll, opencodeSessionDetail } from "./opencode-scanner";
+import { scanAntigravityAll, antigravitySessionDetail } from "./antigravity-scanner";
 import { hosts, hostById, type HostSpec } from "./hosts";
 import { ensureSynced } from "./sync";
 import { retainSessions } from "./session-store";
@@ -406,6 +407,11 @@ export function scanAll(): StatsResponse {
     } catch {
       // opencode db missing, changing during sync, or unreadable — skip
     }
+    try {
+      projects.push(...scanAntigravityAll(host.antigravityDir, host.label));
+    } catch {
+      // antigravity dir missing or unreadable — skip
+    }
     projects.push(...scanSwarmAll(host.swarmSnapshot, host.label));
   }
   // Sessions whose source data has since disappeared stay in the dashboard.
@@ -517,6 +523,7 @@ export function sessionDetail(
   if (source === "codex") return codexSessionDetail(sessionId, host.codexDir, host.label);
   if (source === "pi") return piSessionDetail(sessionId, host.piDir, host.label);
   if (source === "opencode") return opencodeSessionDetail(sessionId, host.opencodeDb, host.label);
+  if (source === "antigravity") return antigravitySessionDetail(sessionId, host.antigravityDir, host.label);
   if (source === "swarm") return swarmSessionDetail(sessionId, host.swarmSnapshot, host.label);
   const root = host.projectsDir;
   const projDir = path.join(root, projName);

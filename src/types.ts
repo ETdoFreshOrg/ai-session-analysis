@@ -63,7 +63,7 @@ export interface SessionCounts {
   sidechain: number;
 }
 
-export type SessionSource = "claude" | "codex" | "pi" | "opencode" | "swarm";
+export type SessionSource = "claude" | "codex" | "pi" | "opencode" | "antigravity" | "swarm";
 
 export interface SessionStats {
   id: string;

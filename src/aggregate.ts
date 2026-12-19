@@ -434,6 +434,8 @@ export const SEMANTIC_MODEL_COLORS = {
   terra: "#4f9a6d",    // living earth / forest green
   ox: "#9b4a3c",       // oxblood / hide brown-red
   spark: "#f4df32",    // electric spark / lemon yellow
+  neon: "#38e8ff",     // electric neon cyan (Gemini 4 Neon)
+  helium: "#7db8ff",   // light sky blue (Gemini Helium)
 } as const;
 
 /** Sol 6.1: deep gold, between amber Sol and lemon Spark. */
@@ -460,6 +462,10 @@ export function modelColor(model: string, i = 0): string {
     return SEMANTIC_MODEL_COLORS.luna;
   if (/(?:^|[-/])terra(?:$|[-/])/.test(normalized))
     return SEMANTIC_MODEL_COLORS.terra;
+  if (/(?:^|[-/])neon(?:$|[-/])/.test(normalized))
+    return SEMANTIC_MODEL_COLORS.neon;
+  if (/(?:^|[-/])helium(?:$|[-/])/.test(normalized))
+    return SEMANTIC_MODEL_COLORS.helium;
 
   return FALLBACK_COLORS[i % FALLBACK_COLORS.length];
 }

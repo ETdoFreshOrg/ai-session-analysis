@@ -60,6 +60,27 @@ try {
   const cloud = config({ AI_DISABLE_LOCAL: "1", AI_REMOTE_HOSTS: "old", AI_CLOUD_CODEX_DIR: "/cloud-export/codex" });
   assert.deepEqual(cloud.hosts.slice(-2).map((h) => [h.id, h.codexDir, h.remoteCodex]),
     [["cloud", "/cloud-export/codex", ""], ["dot", "/cloud-export/codex", ""]]);
+  const mounted = config({
+    AI_DISABLE_LOCAL: "1",
+    AI_REMOTE_CACHE: "/a",
+    AI_REMOTE_HOSTS: "old",
+    AI_MOUNTED_HOSTS: JSON.stringify({
+      "t3-code-server": {
+        projectsDir: "/t3/home/.claude/projects",
+        codexDir: "/t3/home/.codex/sessions",
+        opencodeDir: "/t3/home/.local/share/opencode",
+        antigravityDirs: { t3: "/t3/t3/userdata/providers/antigravity" },
+      },
+    }),
+  });
+  const mHost = mounted.hosts.find((h) => h.id === "t3-code-server");
+  assert.ok(mHost);
+  assert.equal(mHost.ssh, null);
+  assert.equal(mHost.remoteProjects, "/t3/home/.claude/projects/");
+  assert.equal(mHost.remoteCodex, "/t3/home/.codex/sessions/");
+  assert.equal(mHost.remoteOpenCode, "/t3/home/.local/share/opencode/");
+  assert.deepEqual(mHost.remoteAntigravity, [{ sub: "t3", src: "/t3/t3/userdata/providers/antigravity/" }]);
+  assert.equal(mHost.antigravityDir, "/a/t3-code-server/antigravity");
   assert.equal(JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url))).name,
     "ai-session-analysis");
   assert.match(fs.readFileSync(new URL("../index.html", import.meta.url), "utf8"),
