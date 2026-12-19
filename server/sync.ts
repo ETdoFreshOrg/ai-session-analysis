@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { HostSyncStatus } from "../src/types";
@@ -17,6 +18,9 @@ const SSH_OPTS = [
   "-o", "BatchMode=yes",
   "-o", `ConnectTimeout=${process.env.SESSION_SSH_CONNECT_TIMEOUT ?? "20"}`,
   "-o", "StrictHostKeyChecking=accept-new",
+  "-o", "ControlMaster=auto",
+  "-o", `ControlPath=${path.join(os.tmpdir(), "ai-ssh-%C")}`,
+  "-o", "ControlPersist=30",
 ];
 if (process.env.SESSION_SSH_KEY_PATH) {
   SSH_OPTS.push("-i", process.env.SESSION_SSH_KEY_PATH, "-o", "IdentitiesOnly=yes");
