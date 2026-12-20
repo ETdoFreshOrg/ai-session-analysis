@@ -1,3 +1,4 @@
+import { readWallet, writeWallet } from "./wallet";
 import type { Plugin } from "vite";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { gzipSync } from "node:zlib";
@@ -81,11 +82,12 @@ function validSession(req: any, secret: string): boolean {
   );
 }
 
-async function readJsonBody(req: any): Promise<any> {
+async function readJsonBody(req: any, limit = 4096): Promise<any> {
+  req.setEncoding("utf8");
   let body = "";
   for await (const chunk of req) {
     body += String(chunk);
-    if (body.length > 4096) throw new Error("request too large");
+    if (body.length > limit) throw new Error("request too large");
   }
   return JSON.parse(body || "{}");
 }
@@ -176,6 +178,30 @@ export function sessionApiPlugin(): Plugin {
                 res.end("Authentication required");
                 return;
               }
+            }
+            if (url.pathname === "/api/wallet") {
+              const dir = process.env.AI_WALLET_DIR;
+              if (!dir || !(dashboardPassword || expected)) {
+                sendJson(res, req.method === "GET" ? 200 : 403, { local: true });
+                return;
+              }
+              try {
+                if (req.method === "GET") {
+                  sendJson(res, 200, readWallet(dir));
+                  return;
+                }
+                if (req.method !== "PUT" || req.headers["content-type"] !== "application/json" ||
+                    req.headers["sec-fetch-site"] !== "same-origin" || !req.headers["if-match"]) {
+                  sendJson(res, 403, { error: "Expected a same-origin ledger update" });
+                  return;
+                }
+                const body = await readJsonBody(req, 5_000_000);
+                const result = writeWallet(dir, String(req.headers["if-match"]), body.data);
+                sendJson(res, result ? 200 : 409, result ?? { error: "Ledger changed" });
+              } catch {
+                sendJson(res, 400, { error: "Wallet unavailable or invalid" });
+              }
+              return;
             }
             if (url.pathname === "/api/stats") {
               sendJson(res, 200, await scanAll());

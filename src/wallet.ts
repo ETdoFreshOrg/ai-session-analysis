@@ -120,3 +120,26 @@ export function reconcile(charges: Charge[], days: BucketAgg[]) {
   }
   return [...groups.values()].sort((a,b) => b.month.localeCompare(a.month) || a.provider.localeCompare(b.provider));
 }
+
+export type Ledger = ReturnType<typeof parseMonarch>;
+
+export function validateLedger(value: Ledger): Ledger {
+  const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
+  if (!value || !Array.isArray(value.charges) || value.charges.length > 10000 ||
+      !count(value.pending) || !count(value.duplicates)) throw Error("Invalid ledger");
+  const charges = value.charges.map(({ date, merchant, hint, cents, provider, kind }) => {
+    if (typeof date !== "string" || parseDate(date) !== date ||
+        typeof merchant !== "string" || merchant.length > 250 ||
+        typeof hint !== "string" || hint.length > 100 ||
+        !Number.isSafeInteger(cents) || Math.abs(cents) > 999999999 ||
+        !providers.includes(provider) || !kinds.includes(kind)) throw Error("Invalid payment");
+    return { date, merchant, hint, cents, provider, kind };
+  });
+  return { charges, pending: value.pending, duplicates: value.duplicates };
+}
+
+export function paymentCents(amount: string, refund: boolean) {
+  if (!/^\d{1,7}(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0)
+    throw Error("Enter a positive USD amount with up to two decimals.");
+  return Math.round(Number(amount) * 100) * (refund ? -1 : 1);
+}

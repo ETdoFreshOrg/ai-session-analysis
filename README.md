@@ -219,12 +219,45 @@ no 5m/1h split.
 
 ## Out-of-wallet
 
-Open `#/wallet` and select a Monarch transactions CSV. Use a single export
-covering the period of interest. Preview the count and save in this browser.
-Importing again replaces the ledger **including edits**. Use Clear saved data
-on shared devices. The dashboard reads the file locally and stores recognized
-candidates in localStorage on that origin. It sends no financial rows to the
-server and has no live connection to Monarch.
+Open `#/wallet` and choose **Add transaction**. Enter a date, provider,
+optional merchant or plan, positive USD amount, payment or refund, and treatment.
+Use one row per payment even if two plans cost the same on the same day.
+Edit or remove individual entries from the payment ledger.
+
+Alternatively select one Monarch CSV for the entire period. Review the count
+before saving. **Replacing the ledger removes manual entries and reviews.**
+There is no live connection to Monarch.
+
+By default, the ledger stays in localStorage in this browser on this origin.
+Use Clear saved data on shared devices. The banner identifies the active store.
+Switching to shared mode leaves existing local entries in place without copying
+them to the server.
+
+### Optional shared wallet
+
+For a single dashboard process with dashboard authentication enabled, set
+`AI_WALLET_DIR` to an absolute, private, writable directory outside the checkout.
+Use a persistent directory such as `/data/wallet` in Docker. All authenticated
+dashboard users can view, change and clear the entire ledger. Only enable this
+on a private dashboard. Without dashboard authentication the API disables
+shared storage. The browser sends recognized candidates and edits to the shared
+wallet, never the CSV itself.
+
+Start with an empty directory and enter payments on the site, or initialize
+once before starting the server using the same environment as the dashboard:
+
+```sh
+export AI_WALLET_DIR="$HOME/.config/ai-session-analysis"
+npm run wallet:import -- /path/to/monarch.csv
+npm run dev
+```
+
+The importer refuses to replace an existing wallet. Keep the private
+`wallet.json` file outside Git and back it up before replacing a ledger.
+Reopen the tab to see changes from another browser. Stale writes are rejected.
+Run `node test/wallet-api.mjs` to check persistence and access controls.
+
+### CSV and matching rules
 
 - Required columns are Date (YYYY-MM-DD or M/D/YYYY), Merchant and Amount
   (USD, negative expenses and positive credits). Original Statement helps
@@ -238,8 +271,7 @@ server and has no live connection to Monarch.
   subscriptions, API credit or both. Review and Exclude contribute nothing.
   Review the ledger against receipts, especially for ambiguous merchants and
   refunds. Only recognized merchant/statement patterns in `src/wallet.ts`
-  are imported. For an unrecognized reseller, label its Merchant with the AI
-  provider in a copy of the CSV before importing.
+  are imported. Add unrecognized reseller payments manually after importing.
 - Monthly matching uses the transaction date and the Overview's Central Time
   usage days. Renewals, upgrades and refunds stay in the month paid or credited.
   No recurring amount is projected. Model families group usage across hosts,
