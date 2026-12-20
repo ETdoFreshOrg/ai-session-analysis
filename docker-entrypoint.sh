@@ -5,6 +5,11 @@ set -eu
 export AI_REMOTE_CACHE="${AI_REMOTE_CACHE-${CLAUDE_REMOTE_CACHE-/data/archive}}"
 export AI_DISABLE_LOCAL="${AI_DISABLE_LOCAL-${CLAUDE_DISABLE_LOCAL-1}}"
 
+# An operator can opt in on the persistent volume without changing auth settings.
+if [ -d /data/wallet ]; then
+  export AI_WALLET_DIR="${AI_WALLET_DIR-/data/wallet}"
+fi
+
 mkdir -p /data/archive /data/.ssh
 chmod 700 /data/.ssh
 

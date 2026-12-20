@@ -237,7 +237,9 @@ them to the server.
 
 For a single dashboard process with dashboard authentication enabled, set
 `AI_WALLET_DIR` to an absolute, private, writable directory outside the checkout.
-Use a persistent directory such as `/data/wallet` in Docker. All authenticated
+In Docker, creating `/data/wallet` on the persistent volume before startup
+opts into shared storage. An explicit `AI_WALLET_DIR` takes precedence
+(set it to an empty string to disable this default). All authenticated
 dashboard users can view, change and clear the entire ledger. Only enable this
 on a private dashboard. Without dashboard authentication the API disables
 shared storage. The browser sends recognized candidates and edits to the shared
