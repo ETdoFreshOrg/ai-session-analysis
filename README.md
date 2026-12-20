@@ -216,3 +216,35 @@ no 5m/1h split.
 - `<synthetic>` model entries (client-generated messages) cost $0.
 - Sessions running under proxies (GLM, Codex) show those models — pricing is
   approximate there; adjust in the Pricing tab to match your plan.
+
+## Out-of-wallet
+
+Open `#/wallet` and select a Monarch transactions CSV. Use a single export
+covering the period of interest. Preview the count and save in this browser.
+Importing again replaces the ledger **including edits**. Use Clear saved data
+on shared devices. The dashboard reads the file locally and stores recognized
+candidates in localStorage on that origin. It sends no financial rows to the
+server and has no live connection to Monarch.
+
+- Required columns are Date (YYYY-MM-DD or M/D/YYYY), Merchant and Amount
+  (USD, negative expenses and positive credits). Original Statement helps
+  identify merchants. Category provides a review hint. Pending, Is Pending
+  or Status can flag pending rows. Use posted transactions if flags are absent.
+- Each posted row counts once. Transaction ID or ID deduplicates identical
+  entries when available. Without IDs even equal same-day amounts are kept.
+  Avoid overlapping files or mixed parent and split rows.
+- Net AI spend sums included debits less credits in integer cents. Subscription
+  is a subset, initially based on plan wording. Generic AI merchants can cover
+  subscriptions, API credit or both. Review and Exclude contribute nothing.
+  Review the ledger against receipts, especially for ambiguous merchants and
+  refunds. Only recognized merchant/statement patterns in `src/wallet.ts`
+  are imported. For an unrecognized reseller, label its Merchant with the AI
+  provider in a copy of the CSV before importing.
+- Monthly matching uses the transaction date and the Overview's Central Time
+  usage days. Renewals, upgrades and refunds stay in the month paid or credited.
+  No recurring amount is projected. Model families group usage across hosts,
+  including subagents. A gateway, shared plan or second login may obscure who
+  paid. The API estimate follows Pricing edits and never changes the cash total.
+  Months with only usage or only payments remain visible.
+
+Run `node test/wallet.mjs` to check the import and reconciliation rules.

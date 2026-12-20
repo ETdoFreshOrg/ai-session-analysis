@@ -244,3 +244,7 @@ table.sessions tbody tr:hover { background: #20242c; }
 .event.error .kind { color: #f07070; }
 
 .pricing-table input { width: 90px; }
+
+.wallet { overflow-x: auto; }
+.wallet table { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wallet table.mini :is(td, th):nth-child(n+3) { text-align: right; }

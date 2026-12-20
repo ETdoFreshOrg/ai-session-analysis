@@ -242,7 +242,7 @@ export interface BucketAgg {
   cost: number;
   output: number;
   sessions: number;
-  byModel: Record<string, { cache: number; input: number; output: number }>;
+  byModel: Record<string, { tokens: number; cache: number; input: number; output: number }>;
 }
 
 // Central-Time formatter for hourly bucket labels.
@@ -273,7 +273,8 @@ function makeBucketer(pricing: PricingTable) {
       const c = parts.cache + parts.input + parts.output;
       agg.cost += c;
       agg.output += u.output;
-      const model = (agg.byModel[m] ??= { cache: 0, input: 0, output: 0 });
+      const model = (agg.byModel[m] ??= { tokens: 0, cache: 0, input: 0, output: 0 });
+      model.tokens += u.input + u.output + u.cacheRead + u.cacheWrite5m + u.cacheWrite1h;
       model.cache += parts.cache;
       model.input += parts.input;
       model.output += parts.output;

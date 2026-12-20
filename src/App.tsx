@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { fetchMeta, type MetaResponse } from "./api";
 import { loadPricing, type PricingTable } from "./pricing";
+import Wallet from "./components/Wallet";
 import Overview from "./components/Overview";
 import SessionsTable from "./components/SessionsTable";
 import SessionDetailView from "./components/SessionDetail";
 import PricingSettings from "./components/PricingSettings";
 
-type Tab = "overview" | "sessions" | "pricing";
+type Tab = "overview" | "sessions" | "wallet" | "pricing";
 
-const TABS: Tab[] = ["overview", "sessions", "pricing"];
+const TABS: Tab[] = ["overview", "sessions", "wallet", "pricing"];
 
 function tabFromHash(): Tab {
   const h = window.location.hash.replace(/^#\/?/, "") as Tab;
@@ -104,6 +105,7 @@ export default function App() {
         <nav>
           <button className={tab === "overview" ? "active" : ""} onClick={() => setTab("overview")}>Overview</button>
           <button className={tab === "sessions" ? "active" : ""} onClick={() => setTab("sessions")}>Sessions</button>
+          <button className={tab === "wallet" ? "active" : ""} onClick={() => setTab("wallet")}>Out-of-wallet</button>
           <button className={tab === "pricing" ? "active" : ""} onClick={() => setTab("pricing")}>Pricing</button>
           <button onClick={refresh} disabled={loading}>{loading ? "Scanning…" : "Refresh"}</button>
           <label className="autorefresh">
@@ -132,6 +134,7 @@ export default function App() {
           onSelect={(s) => setSelected({ project: s.project, id: s.id, source: s.source, host: s.host })}
         />
       )}
+      {tab === "wallet" && <Wallet tick={tick} pricing={pricing} />}
       {tab === "pricing" && (
         <PricingSettings pricing={pricing} onChange={setPricing} />
       )}
