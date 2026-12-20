@@ -58,6 +58,7 @@ Optional query parameters override this browser's saved Overview preferences:
 - `range`: daily `1w`, `1m`, `3m`, `6m`, `1y`, `all`; hourly `6h`,
   `12h`, `24h`, `48h`, `120h`, `168h`.
 - `modelView`: `simple` or `broken-out`.
+- `costBasis`: `api` or `wallet`.
 
 Missing or invalid values fall back to saved preferences, then defaults.
 Overrides apply when Overview opens, including after unlocking the site, and do
@@ -218,6 +219,20 @@ no 5m/1h split.
   approximate there; adjust in the Pricing tab to match your plan.
 
 ## Out-of-wallet
+
+[Open the model graph](https://ai-session-analysis.etdofresh.com/?costBasis=wallet&modelView=simple#/overview)
+or select **Wallet estimate** on Overview. The daily and hourly bars, donut,
+and model table split each provider’s monthly net payments in proportion to
+recorded API-equivalent cost. A model with 25% of the month’s estimated
+provider cost gets $25 of a $100 payment. A shorter window shows only the
+fraction earned by usage in that window. The full recorded Central Time month
+is always the denominator. New charges, usage or price changes can shift the
+estimates. The current month is provisional.
+
+These allocations cannot establish which plan paid for a particular call.
+Unpriced usage, unknown model families, net-credit months and payments without
+matching usage stay unallocated. A dash means unavailable and an asterisk
+marks partial coverage. The ledger remains the source of actual cash totals.
 
 Open `#/wallet` and choose **Add transaction**. Enter a date, provider,
 optional merchant or plan, positive USD amount, payment or refund, and treatment.

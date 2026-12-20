@@ -1,18 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { fetchOverview, type OverviewResponse } from "../api";
+import { fetchWallet, walletKey, fetchOverview, type OverviewResponse } from "../api";
 import type { PricingTable } from "../pricing";
 import PaymentEditor from "./PaymentEditor";
 import { validateLedger, kinds, parseMonarch, providers, reconcile, type Charge } from "../wallet";
 
-const key = "wallet.monarch.v1";
+
 type Import = ReturnType<typeof parseMonarch>;
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const money = (cents: number) => usd.format(cents / 100);
-function saved(): Import | null {
-  try { return JSON.parse(localStorage.getItem(key) ?? "null"); }
-  catch { return null; }
-}
-
 export default function Wallet({ tick, pricing }: { tick: number; pricing: PricingTable }) {
   const [data, setData] = useState<Import | null>(null);
   const [version, setVersion] = useState<string | null>(null);
@@ -21,13 +16,10 @@ export default function Wallet({ tick, pricing }: { tick: number; pricing: Prici
   const shared = version !== null && version !== "local";
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/wallet", { cache: "no-store", signal: controller.signal })
-      .then(async response => {
-        if (!response.ok) throw Error();
-        const result = await response.json();
-        if (!result.local && !result.version) throw Error();
-        setData(result.local ? saved() : result.data);
-        setVersion(result.local ? "local" : result.version);
+    fetchWallet(controller.signal)
+      .then(result => {
+        setData(result.data);
+        setVersion(result.version);
       }).catch(() => {
         if (!controller.signal.aborted) setError("Could not load the wallet. Reload to try again.");
       });
@@ -68,8 +60,8 @@ export default function Wallet({ tick, pricing }: { tick: number; pricing: Prici
         if (response.status === 409) throw Error("Another tab changed the ledger. Reload before editing.");
         if (!response.ok) throw Error("Unable to save to the shared wallet.");
         setVersion((await response.json()).version);
-      } else if (next) localStorage.setItem(key, JSON.stringify(next));
-      else localStorage.removeItem(key);
+      } else if (next) localStorage.setItem(walletKey, JSON.stringify(next));
+      else localStorage.removeItem(walletKey);
       setData(next);
       setDraft(null);
       setError("");
@@ -158,6 +150,7 @@ export default function Wallet({ tick, pricing }: { tick: number; pricing: Prici
       </div>
       <section className="panel wallet">
         <h2>Monthly spending and usage</h2>
+        <p><a href="?costBasis=wallet#/overview">See estimated out-of-wallet costs by model →</a></p>
         {!provider && <label><input type="checkbox" checked={combined} onChange={e => setCombined(e.target.checked)} /> Combine providers by month</label>}
         <p>Cash follows the transaction date. Usage follows the model family and Central Time day, including cache tokens. Gateways and multiple accounts make individual plan attribution uncertain. A dash means no matching records.</p>
         <table className="mini"><thead><tr>

@@ -1,5 +1,6 @@
 import Papa from "papaparse";
-import type { BucketAgg } from "./aggregate";
+import { hourStartMs, type BucketAgg } from "./aggregate";
+import { dayCT } from "./pricing";
 
 export const providers = ["OpenAI", "Anthropic", "Google", "Z.ai", "OpenRouter", "Cursor", "Copilot", "Allmodels", "Refuseless", "Other"];
 export const kinds = ["Subscription", "Other AI", "Unclassified AI", "Review", "Exclude"] as const;
@@ -142,4 +143,47 @@ export function paymentCents(amount: string, refund: boolean) {
   if (!/^\d{1,7}(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0)
     throw Error("Enter a positive USD amount with up to two decimals.");
   return Math.round(Number(amount) * 100) * (refund ? -1 : 1);
+}
+
+// The denominator always includes the full recorded month, even for a one-hour chart.
+export function allocateWallet(charges: Charge[], allDays: BucketAgg[], visible: BucketAgg[]) {
+  const rates = new Map<string, number>();
+  for (const g of reconcile(charges, allDays)) {
+    if (g.provider === "Other" || !g.count || g.estimate <= 0 || g.refunds > g.paid) continue;
+    rates.set(g.month + g.provider, (g.paid - g.refunds) / 100 / g.estimate);
+  }
+  const totals = new Map<string, {
+    model: string; cost: number; cacheCost: number; inputCost: number; outputCost: number;
+    tokens: number; calls: number; matched: boolean; missing: boolean;
+  }>();
+  const buckets = visible.map(bucket => {
+    const day = bucket.key.includes("T") ? dayCT(new Date(hourStartMs(bucket.key)).toISOString()) : bucket.key;
+    const byModel: BucketAgg["byModel"] = Object.create(null);
+    let cost = 0;
+    for (const [model, usage] of Object.entries(bucket.byModel)) {
+      const rate = rates.get(day.slice(0, 7) + family(model));
+      const row = totals.get(model) ?? {
+        model, cost: 0, cacheCost: 0, inputCost: 0, outputCost: 0,
+        tokens: 0, calls: 0, matched: false, missing: false,
+      };
+      totals.set(model, row);
+      row.tokens += usage.tokens;
+      row.calls += usage.calls;
+      if (rate === undefined || usage.cache + usage.input + usage.output <= 0) {
+        row.missing = true;
+        continue;
+      }
+      row.matched = true;
+      const cache = usage.cache * rate, input = usage.input * rate, output = usage.output * rate;
+      byModel[model] = { ...usage, cache, input, output };
+      cost += cache + input + output;
+      row.cost += cache + input + output;
+      row.cacheCost += cache;
+      row.inputCost += input;
+      row.outputCost += output;
+    }
+    return { ...bucket, cost, byModel };
+  });
+  const models = [...totals.values()].sort((a,b) => b.cost - a.cost);
+  return { buckets, models, total: models.reduce((sum, m) => sum + m.cost, 0) };
 }

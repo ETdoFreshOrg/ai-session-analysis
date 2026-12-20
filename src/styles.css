@@ -252,3 +252,5 @@ dialog.payment-editor { margin: auto; width: min(380px, 94vw); color: var(--text
 .payment-editor::backdrop { background: #0009; }
 .payment-editor label { display: grid; gap: 4px; margin-bottom: 12px; }
 .payment-editor input, .payment-editor select { min-width: 0; }
+.wallet a, .wallet-note a { color: #81bcf5; }
+.wallet-note { line-height: 1.5; margin: 0 0 14px; }

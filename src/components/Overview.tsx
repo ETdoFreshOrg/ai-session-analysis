@@ -5,7 +5,8 @@ import {
 } from "recharts";
 import type { RangeKey, HourRangeKey, Granularity } from "../aggregate";
 import { modelColor, RANGES, HOUR_RANGES } from "../aggregate";
-import { fetchOverview, type OverviewResponse } from "../api";
+import { allocateWallet } from "../wallet";
+import { fetchWallet, fetchOverview, type OverviewResponse } from "../api";
 import type { PricingTable } from "../pricing";
 import { fmtTokens, fmtUsd } from "../pricing";
 import { useViewSetting } from "../useViewSetting";
@@ -33,14 +34,20 @@ export default function Overview({
     "overviewModelView", "modelView", ["simple", "broken-out"], "broken-out"
   );
 
+  const [basis, setBasis] = useViewSetting<"api" | "wallet">(
+    "overviewCostBasis", "costBasis", ["api", "wallet"], "api"
+  );
+  const wallet = basis === "wallet";
   const resetView = () => {
     const url = new URL(window.location.href);
-    for (const key of ["granularity", "range", "modelView"]) url.searchParams.delete(key);
+    for (const key of ["granularity", "range", "modelView", "costBasis"]) url.searchParams.delete(key);
     window.history.replaceState(window.history.state, "", url);
     localStorage.removeItem("overviewGranularity");
     localStorage.removeItem("overviewDayRange");
     localStorage.removeItem("overviewHourRange");
     localStorage.removeItem("overviewModelView");
+    localStorage.removeItem("overviewCostBasis");
+    setBasis("api");
     setGran("day");
     setDayRange("1m");
     setHourRange("24h");
@@ -56,18 +63,35 @@ export default function Overview({
     gran === "day" && dayRange === "all" ? "" : ` (${activeRange.label})`;
 
   // Totals, buckets and tables are computed server-side for exactly this view.
-  const [data, setData] = useState<OverviewResponse | null>(null);
+  const [result, setResult] = useState<{
+    key: string; data: OverviewResponse; allocation: ReturnType<typeof allocateWallet> | null;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const viewKey = [basis, gran, activeRange.key].join("/");
   useEffect(() => {
     const ctl = new AbortController();
-    fetchOverview({ granularity: gran, range: activeRange.key }, pricing, ctl.signal)
-      .then((d) => { setData(d); setError(null); })
-      .catch((e) => { if (!ctl.signal.aborted) setError(String(e?.message ?? e)); });
+    const visible = fetchOverview({ granularity: gran, range: activeRange.key }, pricing, ctl.signal);
+    const history = wallet && activeRange.key !== "all"
+      ? fetchOverview({ granularity: "day", range: "all" }, pricing, ctl.signal) : visible;
+    Promise.all([visible, history, wallet ? fetchWallet(ctl.signal) : null])
+      .then(([data, all, ledger]) => {
+        if (ctl.signal.aborted) return;
+        const allocation = ledger ? allocateWallet(ledger.data?.charges ?? [], all.buckets, data.buckets) : null;
+        setResult({ key: viewKey, data, allocation });
+        setError(null);
+      })
+      .catch((e) => {
+        if (!ctl.signal.aborted) { setResult(null); setError(String(e?.message ?? e)); }
+      });
     return () => ctl.abort();
-  }, [gran, activeRange.key, pricing, tick]);
+  }, [gran, activeRange.key, pricing, tick, wallet, viewKey]);
 
-  const buckets = data?.buckets ?? EMPTY;
-  const models = data?.models ?? EMPTY;
+  const current = result?.key === viewKey ? result : null;
+  const data = current?.data;
+  const allocation = current?.allocation;
+  const buckets = allocation?.buckets ?? data?.buckets ?? EMPTY;
+  const models = allocation?.models ?? data?.models ?? EMPTY;
+  const matched = allocation?.models.some(m => m.matched);
   const projects = data?.projects ?? EMPTY;
   const tools = data?.tools ?? EMPTY;
 
@@ -115,10 +139,10 @@ export default function Overview({
         // the "All" chart (65 models x 177 days) use gigabytes of memory.
         ...Object.fromEntries(
           Object.entries(d.byModel).flatMap(([m, c]) => [
-            [m, +(c.cache + c.input + c.output).toFixed(4)],
-            [`${m}:cache`, +c.cache.toFixed(4)],
-            [`${m}:input`, +c.input.toFixed(4)],
-            [`${m}:output`, +c.output.toFixed(4)],
+            [m, c.cache + c.input + c.output],
+            [`${m}:cache`, c.cache],
+            [`${m}:input`, c.input],
+            [`${m}:output`, c.output],
           ])
         ),
       })),
@@ -176,13 +200,18 @@ export default function Overview({
         >
           Broken out
         </button>
+        <span className="range-sep" />
+        <span className="range-label">Model cost</span>
+        <button aria-pressed={!wallet} className={!wallet ? "active" : ""} onClick={() => setBasis("api")}>API prices</button>
+        <button aria-pressed={wallet} className={wallet ? "active" : ""} onClick={() => setBasis("wallet")}>Wallet estimate</button>
         <button className="reset-view" type="button" onClick={resetView}>Reset view</button>
       </div>
 
       {error && <div className="error-banner">Failed to load overview: {error}</div>}
       <div className="cards">
-        <Card label={`Est. total cost${suffix}`} value={data ? fmtUsd(totals.cost) : "…"} />
-        <Card label="Est. cost (last 1h)" value={data ? fmtUsd(costLastHour) : "…"} />
+        {wallet && <Card label={`Est. out-of-wallet${suffix}`} value={!allocation ? "…" : matched ? walletUsd(allocation.total) : "—"} />}
+        <Card label={`Est. API cost${suffix}`} value={data ? fmtUsd(totals.cost) : "…"} />
+        <Card label="Est. API cost (last 1h)" value={data ? fmtUsd(costLastHour) : "…"} />
         <Card label={`Total tokens (incl. cache)${suffix}`} value={data ? fmtTokens(totals.allTok) : "…"} />
         <Card label={`User prompts${suffix}`} value={data ? totals.prompts.toLocaleString() : "…"} />
         <Card label={`Assistant messages${suffix}`} value={data ? totals.asst.toLocaleString() : "…"} />
@@ -192,7 +221,14 @@ export default function Overview({
       </div>
 
       <div className="panel">
-        <h2>Estimated cost per {gran === "hour" ? "hour" : "day"} (by model){suffix}</h2>
+        <h2>Estimated {wallet ? "out-of-wallet " : ""}cost per {gran === "hour" ? "hour" : "day"} (by model){suffix}</h2>
+        {wallet && <p className="wallet-note">
+          Each provider’s net payments are split by each model’s share of monthly API cost (Central Time).
+          Short ranges show only their share. Estimates can change as usage and payments arrive.
+          {" "}<a href="#/wallet">View payments</a>
+          {allocation && !matched && <strong> No matching payments and priced usage in this range.</strong>}
+          {allocation?.models.some(m => m.missing) && <> A dash means no allocation. * marks partial coverage. Unmatched payments and net credits stay in the ledger.</>}
+        </p>}
         {modelView === "broken-out" && <ShadeLegend />}
         <ResponsiveContainer width="100%" height={gran === "hour" ? 310 : 280}>
           <BarChart data={chartData}>
@@ -208,7 +244,7 @@ export default function Overview({
             />
             <YAxis stroke="#888" fontSize={11} tickFormatter={(v) => "$" + v} />
             <Tooltip
-              content={<BucketTooltip />}
+              content={<BucketTooltip format={wallet ? walletUsd : fmtUsd} />}
               cursor={{ fill: "rgba(255,255,255,0.04)" }}
             />
             {modelView === "simple"
@@ -244,7 +280,7 @@ export default function Overview({
 
       <div className="panel-row">
         <div className="panel half">
-          <h2>Cost by model{suffix}</h2>
+          <h2>{wallet ? "Estimated out-of-wallet cost" : "Cost"} by model{suffix}</h2>
           {modelView === "broken-out" && <ShadeLegend />}
           <ResponsiveContainer width="100%" height={260}>
             <PieChart>
@@ -284,7 +320,7 @@ export default function Overview({
               <Tooltip
                 contentStyle={{ background: "#1c1f26", border: "1px solid #333" }}
                 formatter={(v: any, _name: any, item: any) => [
-                  fmtUsd(Number(v)),
+                  (wallet ? walletUsd : fmtUsd)(Number(v)),
                   item.payload.kind
                     ? `${item.payload.model} · ${item.payload.kind}`
                     : item.payload.model,
@@ -294,7 +330,7 @@ export default function Overview({
           </ResponsiveContainer>
           <table className="mini">
             <thead>
-              <tr><th>Model</th><th>API calls</th><th>Tokens</th><th>Est. cost</th></tr>
+              <tr><th>Model</th><th>API calls</th><th>Tokens</th><th>{wallet ? "Wallet estimate" : "Est. cost"}</th></tr>
             </thead>
             <tbody>
               {models.map((m) => (
@@ -313,7 +349,9 @@ export default function Overview({
                   </td>
                   <td>{m.calls.toLocaleString()}</td>
                   <td>{fmtTokens(m.tokens)}</td>
-                  <td>{fmtUsd(m.cost)}</td>
+                  <td>{"matched" in m
+                    ? m.matched ? walletUsd(m.cost) + ("missing" in m && m.missing ? " *" : "") : "—"
+                    : fmtUsd(m.cost)}</td>
                 </tr>
               ))}
             </tbody>
@@ -321,7 +359,7 @@ export default function Overview({
         </div>
 
         <div className="panel half">
-          <h2>Cost by project (top 12){suffix}</h2>
+          <h2>API cost by project (top 12){suffix}</h2>
           <ResponsiveContainer width="100%" height={Math.max(260, projects.length * 30)}>
             <BarChart data={projects} layout="vertical" margin={{ left: 30 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#333" />
@@ -353,6 +391,7 @@ export default function Overview({
   );
 }
 
+const walletUsd = (cost: number) => cost > 0 && cost < 0.01 ? "<$0.01" : "$" + cost.toFixed(2);
 const EMPTY: never[] = [];
 const ZERO_TOTALS = {
   cost: 0, allTok: 0, prompts: 0, asst: 0, subagents: 0, errors: 0, toolUses: 0, sessions: 0,
@@ -362,7 +401,7 @@ const ZERO_TOTALS = {
 // keep the three token-cost lines together in one stable group per model instead of
 // independently sorting cache/input/output values and scattering a model across
 // the tooltip. Simple mode keeps the compact value-sorted list.
-function BucketTooltip({ active, payload, label }: any) {
+function BucketTooltip({ active, payload, label, format }: any) {
   if (!active || !Array.isArray(payload)) return null;
 
   const grouped = new Map<string, {
@@ -395,7 +434,7 @@ function BucketTooltip({ active, payload, label }: any) {
       (sum, row) => sum + row.cache + row.input + row.output,
       0
     );
-    const value = (cost: number) => cost > 0 ? fmtUsd(cost) : "—";
+    const value = (cost: number) => cost > 0 ? format(cost) : "—";
     return (
       <div className="chart-tooltip chart-tooltip-breakdown">
         <div className="tt-head">{label}</div>
@@ -406,7 +445,7 @@ function BucketTooltip({ active, payload, label }: any) {
                 <ModelShadeSwatch color={row.color} />
                 {row.model}
               </span>
-              <span className="tt-val">{fmtUsd(row.cache + row.input + row.output)}</span>
+              <span className="tt-val">{format(row.cache + row.input + row.output)}</span>
             </div>
             {(["cache", "input", "output"] as const).map((kind) => (
               <div className="tt-row tt-token-line" key={kind}>
@@ -421,7 +460,7 @@ function BucketTooltip({ active, payload, label }: any) {
         ))}
         <div className="tt-row tt-total">
           <span>All models</span>
-          <span className="tt-val">{fmtUsd(total)}</span>
+          <span className="tt-val">{format(total)}</span>
         </div>
       </div>
     );
@@ -441,13 +480,13 @@ function BucketTooltip({ active, payload, label }: any) {
             <span className="legend-swatch" style={{ background: p.color || p.fill }} />
             {p.name}
           </span>
-          <span className="tt-val">{fmtUsd(p.value)}</span>
+          <span className="tt-val">{format(p.value)}</span>
         </div>
       ))}
       {rows.length > 1 && (
         <div className="tt-row tt-total">
           <span className="tt-name">total</span>
-          <span className="tt-val">{fmtUsd(total)}</span>
+          <span className="tt-val">{format(total)}</span>
         </div>
       )}
     </div>

@@ -5,7 +5,7 @@ const out = await build({
   stdin: { contents: 'export * from "./src/wallet"; export { byDay } from "./src/aggregate"; export { DEFAULT_PRICING } from "./src/pricing";', resolveDir: process.cwd() },
   bundle: true, platform: "node", format: "esm", write: false,
 });
-const { parseMonarch, reconcile, byDay, DEFAULT_PRICING } = await import(
+const { allocateWallet, parseMonarch, reconcile, byDay, DEFAULT_PRICING } = await import(
   "data:text/javascript;base64," + Buffer.from(out.outputFiles[0].text).toString("base64")
 );
 const csv = `Date,Merchant,Original Statement,Amount,Status,Transaction ID
@@ -48,3 +48,31 @@ assert.throws(() => parseMonarch(csv.replace("2026-03-05", "2026-02-30")));
 assert.throws(() => parseMonarch(csv.replace("12.10", "invalid")));
 assert.throws(() => parseMonarch(csv.replace("posted,b", "posted,c")));
 console.log("Wallet import and reconciliation passed");
+
+const part = n => ({ calls: 1, tokens: 10, cache: n / 4, input: n / 4, output: n / 2 });
+const history = [
+  { key: "2026-01-01", byModel: { "cx/gpt-6": part(3), "claude-opus": part(4) } },
+  { key: "2026-01-31", byModel: { "gpt-5": part(1), "glm-5": part(1) } },
+  { key: "2026-02-01", byModel: { "gpt-5": part(2) } },
+];
+const payments = parseMonarch(`Date,Merchant,Amount
+2026-01-01,OpenAI,-60
+2026-01-02,ChatGPT,-50
+2026-01-03,OpenAI,10
+2026-01-04,Claude,-20
+2026-02-01,OpenAI,5`).charges;
+const all = allocateWallet(payments, history, history);
+assert.equal(all.total, 120);
+assert.equal(all.models[0].model, "cx/gpt-6");
+assert.equal(all.models[0].cost, 75);
+assert.equal(all.models[0].cacheCost, 18.75);
+assert.equal(all.models.find(m => m.model === "gpt-5").missing, true);
+assert.equal(all.models.find(m => m.model === "glm-5").matched, false);
+assert.equal(allocateWallet(payments, history, [history[1]]).total, 25);
+const hour = { key: "2026-02-01T05", byModel: { "gpt-5": part(0.5) } };
+assert.equal(allocateWallet(payments, history, [hour]).total, 12.5);
+assert.equal(allocateWallet(payments, history, [{...hour, key:"2026-02-01T06"}]).total, 0);
+assert.equal(allocateWallet([], history, history).models.some(m => m.matched), false);
+assert.equal(allocateWallet(payments.map(p => ({...p, kind:"Review"})), history, history).total, 0);
+assert.equal(history[0].byModel["cx/gpt-6"].input, 0.75);
+console.log("Wallet model splits, refunds, coverage and Central Time windows passed");

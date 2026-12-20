@@ -55,3 +55,16 @@ export async function fetchSessionDetail(
   if (!res.ok) throw new Error(`GET /api/session → ${res.status}`);
   return res.json();
 }
+
+export const walletKey = "wallet.monarch.v1";
+
+export async function fetchWallet(signal: AbortSignal): Promise<{
+  version: string; data: import("./wallet").Ledger | null;
+}> {
+  const response = await fetch("/api/wallet", { cache: "no-store", signal });
+  if (!response.ok) throw Error("Unable to load wallet");
+  const result = await response.json();
+  if (result.local) return { version: "local", data: JSON.parse(localStorage.getItem(walletKey) ?? "null") };
+  if (!result.version) throw Error("Invalid wallet response");
+  return result;
+}
